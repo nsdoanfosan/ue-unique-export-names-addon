@@ -880,6 +880,25 @@ def _speedtree_material_intent(mat, instance_profile=None):
 def _material_json_entry(mat, slot_index, texture_map):
     master_preset = master_preset_for_material(mat)
     generated_name = str(mat.get("unreal_generated_material_name", "") or "").strip()
+    glass_path = str(mat.get("unreal_glass_material_path", "") or "").strip()
+    if glass_path:
+        if not is_translucent_material(mat) or not re.fullmatch(
+            r"/Game/(?:[A-Za-z0-9_]+/)+MI_[A-Za-z0-9_]+", glass_path
+        ):
+            raise ValueError(f"Material '{mat.name}' requires BLENDED and a Glass MI package path")
+        if (master_preset or generated_name or mat.get("unreal_instance_profile")
+                or mat.get("unreal_existing_material_instance")
+                or mat.get("unreal_manage_existing_material_instance")):
+            raise ValueError(f"Material '{mat.name}' has conflicting Glass handoff settings")
+        # The receiver assigns this existing instance without baking into it.
+        # Keep translucency explicit so the mesh import also disables Nanite.
+        return {
+            "name": mat.name, "slot_name": mat.name, "slot_index": slot_index,
+            "master_preset": "prop", "material_instance_path": glass_path,
+            "create_if_missing": False, "manage_existing_material_instance": False,
+            "material_instance_ownership": "external", "translucent": True,
+            "textures": [], "layers": [],
+        }
     if generated_name:
         if master_preset is not None:
             raise ValueError("Generated material alias is supported only for new prop materials")
