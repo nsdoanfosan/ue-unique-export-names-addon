@@ -42,6 +42,12 @@ try:
         mat[key] = bad_path
         expect_rejected(mat)
     mat[key] = path
+    flag = "unreal_manage_existing_material_instance"
+    mat[flag] = "false"
+    assert _material_json_entry(mat, 3, maps)["manage_existing_material_instance"] is False
+    mat[flag] = "invalid"
+    expect_rejected(mat)
+    del mat[flag]
     for other, value in (
         ("unreal_existing_material_instance", path),
         ("unreal_manage_existing_material_instance", True),

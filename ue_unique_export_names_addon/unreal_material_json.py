@@ -267,11 +267,14 @@ def _hair_bridge_contract(mat):
         raise ValueError(
             f"Material '{mat.name}' has invalid {HTUE_CONTRACT_PROPERTY}: {exc}"
         ) from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"Material '{mat.name}' HTUE contract must be an object")
     if data.get("schema") != HTUE_CONTRACT_SCHEMA:
         raise ValueError(
             f"Material '{mat.name}' has unsupported HTUE schema: {data.get('schema')!r}"
         )
-    if int(data.get("version", 0)) != HTUE_CONTRACT_VERSION:
+    version = data.get("version")
+    if version not in (HTUE_CONTRACT_VERSION, str(HTUE_CONTRACT_VERSION)):
         raise ValueError(
             f"Material '{mat.name}' has unsupported HTUE version: {data.get('version')!r}"
         )
@@ -332,7 +335,10 @@ def _hair_tool_json(mat):
 def _hair_texture_json_entries(mat):
     bridge_contract = _hair_bridge_contract(mat)
     if bridge_contract:
-        return list(bridge_contract.get("textures") or [])
+        textures = bridge_contract.get("textures") or []
+        if not isinstance(textures, list) or any(not isinstance(row, dict) for row in textures):
+            raise ValueError(f"Material '{mat.name}' HTUE textures must be an array of objects")
+        return list(textures)
     texture_set = HAIR_TEXTURE_SET_BY_MATERIAL.get(clean_token(mat.name).lower())
     if not texture_set:
         return []
@@ -774,6 +780,8 @@ def _tree_texture_json_entries(mat, texture_map, tree_shading):
         if _tree_texture_role_is_excluded(role, tree_shading):
             continue
         param = _canonical_tree_texture_param(role, image)
+        if not _tree_texture_param_allowed(param, tree_shading):
+            continue
         if param in seen_params:
             continue
         seen_params.add(param)
@@ -813,6 +821,8 @@ def _material_layer_json_entries(
         )
         if master_preset == "tree":
             param = _canonical_tree_texture_param(param, image)
+            if not _tree_texture_param_allowed(param, tree_shading):
+                continue
         if param in seen_params:
             continue
         seen_params.add(param)
@@ -880,6 +890,14 @@ def _speedtree_material_intent(mat, instance_profile=None):
 def _material_json_entry(mat, slot_index, texture_map):
     master_preset = master_preset_for_material(mat)
     generated_name = str(mat.get("unreal_generated_material_name", "") or "").strip()
+    existing_path = str(mat.get("unreal_existing_material_instance", "") or "").strip()
+    raw_manage = mat.get("unreal_manage_existing_material_instance", False)
+    if isinstance(raw_manage, str):
+        raw_manage = {"true": True, "false": False, "0": False, "1": True,
+                      "": False}.get(raw_manage.strip().casefold(), raw_manage)
+    if (existing_path or mat.get("unreal_glass_material_path")) and raw_manage not in (False, True):
+        raise ValueError(f"Invalid material ownership flag on {mat.name}")
+    manage_existing = bool(raw_manage)
     glass_path = str(mat.get("unreal_glass_material_path", "") or "").strip()
     if glass_path:
         if not is_translucent_material(mat) or not re.fullmatch(
@@ -888,7 +906,7 @@ def _material_json_entry(mat, slot_index, texture_map):
             raise ValueError(f"Material '{mat.name}' requires BLENDED and a Glass MI package path")
         if (master_preset or generated_name or mat.get("unreal_instance_profile")
                 or mat.get("unreal_existing_material_instance")
-                or mat.get("unreal_manage_existing_material_instance")):
+                or manage_existing):
             raise ValueError(f"Material '{mat.name}' has conflicting Glass handoff settings")
         # The receiver assigns this existing instance without baking into it.
         # Keep translucency explicit so the mesh import also disables Nanite.
@@ -905,6 +923,8 @@ def _material_json_entry(mat, slot_index, texture_map):
         if clean_token(generated_name) != generated_name or not generated_name.startswith("M_"):
             raise ValueError(f"Invalid Unreal generated material name: {generated_name!r}")
     if master_preset == "gemstone":
+        if existing_path:
+            raise ValueError(f"Cannot auto-create a gemstone over an existing managed MI: {mat.name}")
         return {
             "name": mat.name, "slot_name": mat.name, "slot_index": slot_index,
             "master_preset": "gemstone", "translucent": False,
